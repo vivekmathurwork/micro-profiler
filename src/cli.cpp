@@ -33,15 +33,33 @@ const char* usage_text() {
            "  --mon-cpu N        CPU for the monitor (default: chosen for you)\n"
            "  --show-cpus        print the CPU layout and the chosen pair, then exit\n"
            "\n"
+           "Sampling\n"
+           "  -i, --interval-us N  time between samples (default: 2; 0: as fast as possible)\n"
+           "  --max-samples N    samples to keep, 40 bytes each (default: 4000000)\n"
+           "  --no-monitor       run and pin the program, but do not sample it (baseline)\n"
+           "\n"
+           "Output\n"
+           "  -o, --output FILE  trace file (default: trace.csv)\n"
+           "  --no-trace         do not write a trace\n"
+           "  --json FILE        also write the summary as JSON\n"
+           "  -q, --quiet        do not print the summary\n"
+           "\n"
            "  -h, --help         show this text\n";
 }
 
 Options parse_options(int argc, char** argv) {
-    enum { kExecCpu = 256, kMonCpu, kShowCpus };
+    enum { kExecCpu = 256, kMonCpu, kShowCpus, kMaxSamples, kNoMonitor, kNoTrace, kJson };
     static const option kLong[] = {
         {"exec-cpu", required_argument, nullptr, kExecCpu},
         {"mon-cpu", required_argument, nullptr, kMonCpu},
         {"show-cpus", no_argument, nullptr, kShowCpus},
+        {"interval-us", required_argument, nullptr, 'i'},
+        {"max-samples", required_argument, nullptr, kMaxSamples},
+        {"no-monitor", no_argument, nullptr, kNoMonitor},
+        {"output", required_argument, nullptr, 'o'},
+        {"no-trace", no_argument, nullptr, kNoTrace},
+        {"json", required_argument, nullptr, kJson},
+        {"quiet", no_argument, nullptr, 'q'},
         {"help", no_argument, nullptr, 'h'},
         {nullptr, 0, nullptr, 0},
     };
@@ -49,7 +67,7 @@ Options parse_options(int argc, char** argv) {
     Options options;
     opterr = 0;
     int choice = 0;
-    while ((choice = getopt_long(argc, argv, "+:h", kLong, nullptr)) != -1) {
+    while ((choice = getopt_long(argc, argv, "+:hi:o:q", kLong, nullptr)) != -1) {
         switch (choice) {
             case kExecCpu:
                 options.executor_cpu =
@@ -60,6 +78,30 @@ Options parse_options(int argc, char** argv) {
                 break;
             case kShowCpus:
                 options.show_cpus = true;
+                break;
+            case 'i':
+                options.interval_ns =
+                    static_cast<std::uint64_t>(parse_number("--interval-us", optarg, 0, 1'000'000)) *
+                    1000;
+                break;
+            case kMaxSamples:
+                options.max_samples = static_cast<std::size_t>(
+                    parse_number("--max-samples", optarg, 1, 1'000'000'000));
+                break;
+            case kNoMonitor:
+                options.no_monitor = true;
+                break;
+            case 'o':
+                options.trace_path = optarg;
+                break;
+            case kNoTrace:
+                options.trace_path.clear();
+                break;
+            case kJson:
+                options.json_path = optarg;
+                break;
+            case 'q':
+                options.quiet = true;
                 break;
             case 'h':
                 options.help = true;

@@ -5,11 +5,14 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 #include <thread>
 #include <vector>
 
 #include "cpu.h"
+#include "monitor.h"
+#include "report.h"
 #include "telemetry.h"
 
 extern "C" void publish_from_c(uint32_t phase, int64_t value);
@@ -158,12 +161,47 @@ static void test_telemetry_basics() {
     CHECK(!read_snapshot(telemetry.data(), untouched) && untouched.phase == 42);
 }
 
+static void test_statm_parser() {
+    const auto parse = [](const char* text) {
+        return parse_resident_pages(text, std::strlen(text));
+    };
+    CHECK(parse("1000 250 30 4 0 60 0\n") == 250);
+    CHECK(parse("0 0 0 0 0 0 0\n") == 0);
+    CHECK(parse("") == 0);
+    CHECK(parse("1000") == 0);
+}
+
+static void test_trace_statistics() {
+    SampleBuffer samples(6);
+    // Fields: time, rss, cpu, value, phase, status
+    CHECK(samples.push({0, 10, 0, 0, 1, COREPROBE_RUNNING}));
+    CHECK(samples.push({100, 30, 90, 0, 1, COREPROBE_RUNNING}));
+    CHECK(samples.push({200, 20, 180, 0, 2, COREPROBE_RUNNING}));
+    CHECK(samples.push({300, 99, 270, 0, 2, COREPROBE_PAUSED}));
+    CHECK(samples.push({9000, 20, 280, 0, 2, COREPROBE_RUNNING}));
+    CHECK(samples.push({9100, 20, 380, 0, 2, COREPROBE_DONE}));
+    CHECK(!samples.push({}));  // full
+
+    const auto phases = phase_stats(samples);
+    CHECK(phases.size() == 2);
+    CHECK(phases.at(1).time_ns == 200 && phases.at(1).cpu_ns == 180);
+    CHECK(phases.at(1).peak_rss_bytes == 30 && phases.at(1).samples == 2);
+    CHECK(phases.at(2).time_ns == 200 && phases.at(2).cpu_ns == 190);  // without the pause
+    CHECK(phases.at(2).peak_rss_bytes == 20);
+
+    const IntervalStats gaps = interval_stats(samples);
+    CHECK(gaps.median_ns == 100 && gaps.max_ns == 100);
+    CHECK(interval_stats(SampleBuffer(1)).max_ns == 0);
+}
+
 int main() {
     test_telemetry_stress();  // first: it must attach before anything else does
     test_telemetry_basics();
     test_cpu_list();
     test_cpu_choice();
     test_pinning();
+    test_statm_parser();
+    test_trace_statistics();
     if (failures == 0) std::printf("all unit tests passed\n");
     return failures == 0 ? 0 : 1;
 }

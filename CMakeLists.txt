@@ -23,6 +23,8 @@ find_package(Threads REQUIRED)
 
 add_library(coreprobe_core STATIC
   src/cpu.cpp
+  src/monitor.cpp
+  src/report.cpp
   src/target.cpp
   src/telemetry.cpp
 )
@@ -44,6 +46,9 @@ add_test(NAME unit COMMAND unit_tests)
 add_executable(misbehave examples/misbehave.cpp)
 target_include_directories(misbehave PRIVATE include)
 target_link_libraries(misbehave PRIVATE Threads::Threads)
+
+add_executable(phases examples/phases.cpp)
+target_include_directories(phases PRIVATE include)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)

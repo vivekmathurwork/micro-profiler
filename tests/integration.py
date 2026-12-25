@@ -3,6 +3,8 @@
 
 Usage: integration.py BUILD_DIR
 """
+import csv
+import json
 import os
 import pty
 import signal
@@ -15,6 +17,8 @@ import unittest
 BUILD = os.path.abspath(sys.argv.pop(1)) if len(sys.argv) > 1 else os.path.abspath("build")
 COREPROBE = os.path.join(BUILD, "coreprobe")
 MISBEHAVE = os.path.join(BUILD, "misbehave")
+PHASES = os.path.join(BUILD, "phases")
+MIB = 1024 * 1024
 
 
 def run(*args, **kwargs):
@@ -91,6 +95,90 @@ class Launching(TempDirTest):
         os.close(terminal)
         os.waitpid(pid, 0)
         self.assertIn(b"got-hello", output)
+
+
+class Sampling(TempDirTest):
+    def profile(self, *command, options=()):
+        """Runs a command and returns (summary, trace rows)."""
+        result = run("-q", "-o", "t.csv", "--json", "s.json", *options, "--", *command)
+        self.assertEqual(result.stderr, "")
+        with open("s.json") as file:
+            summary = json.load(file)
+        with open("t.csv") as file:
+            rows = list(csv.DictReader(file))
+        self.assertEqual(len(rows), summary["samples"])
+        return summary, rows
+
+    def test_trace_format_and_order(self):
+        summary, rows = self.profile(MISBEHAVE, "burn", 50)
+        self.assertEqual(list(rows[0]), ["timestamp_ns", "status", "phase", "custom_val",
+                                         "rss_bytes", "cpu_ns"])
+        for column in ("timestamp_ns", "cpu_ns"):
+            numbers = [int(row[column]) for row in rows]
+            self.assertEqual(numbers, sorted(numbers), column)
+        self.assertGreater(len(rows), 1000)
+
+    def test_memory_matches_a_known_allocation(self):
+        summary, rows = self.profile(MISBEHAVE, "alloc", 64)
+        peak = {}
+        for row in rows:
+            peak[row["phase"]] = max(peak.get(row["phase"], 0), int(row["rss_bytes"]))
+        final = int(rows[-1]["rss_bytes"])
+        # The tolerance covers the kernel's batched page counters.
+        self.assertAlmostEqual((peak["2"] - peak["0"]) / MIB, 64, delta=3)
+        self.assertAlmostEqual((peak["2"] - final) / MIB, 64, delta=3)
+        self.assertAlmostEqual(summary["peak_rss_kernel_bytes"] / MIB,
+                               summary["peak_rss_sampled_bytes"] / MIB, delta=3)
+
+    def test_the_buffer_does_not_count_as_program_memory(self):
+        summary, _ = self.profile("true", options=["--max-samples", 4_000_000])
+        self.assertLess(summary["peak_rss_kernel_bytes"], 20 * MIB)
+
+    def test_cpu_time_of_busy_and_idle_programs(self):
+        # The program burns until 200 ms of wall time have passed. Its CPU time
+        # can be lower on a loaded machine, but never higher than the wall time.
+        busy, _ = self.profile(MISBEHAVE, "burn", 200)
+        self.assertGreater(busy["cpu_ns"], 100e6)
+        self.assertLess(busy["cpu_ns"], busy["wall_ns"] * 1.02)
+        idle, _ = self.profile(MISBEHAVE, "sleep", 200)
+        self.assertGreater(idle["wall_ns"], 200e6)
+        self.assertLess(idle["cpu_ns"], 20e6)
+
+    def test_phases_values_and_pause(self):
+        summary, rows = self.profile(PHASES)
+        self.assertEqual([phase["phase"] for phase in summary["phases"]], [0, 1, 2, 3])
+        self.assertEqual(rows[-1]["status"], "DONE")
+        self.assertEqual(rows[-1]["custom_val"], "2000000")
+        self.assertEqual(summary["updates_published"], 45)
+        paused = [i for i, row in enumerate(rows) if row["status"] == "PAUSED"]
+        self.assertEqual(len(paused), 1)  # one marker, then silence
+        gap = int(rows[paused[0] + 1]["timestamp_ns"]) - int(rows[paused[0]]["timestamp_ns"])
+        self.assertGreater(gap, 19e6)
+
+    def test_interval_is_respected(self):
+        summary, _ = self.profile(MISBEHAVE, "burn", 100, options=["-i", 100])
+        self.assertAlmostEqual(summary["gap_median_ns"] / 1000, 100, delta=10)
+
+    def test_full_buffer_is_reported_and_peak_still_tracked(self):
+        summary, rows = self.profile(MISBEHAVE, "alloc", 64, options=["--max-samples", 100])
+        self.assertEqual(len(rows), 100)
+        self.assertGreater(summary["samples_dropped"], 0)
+        self.assertGreater(summary["peak_rss_sampled_bytes"], 60 * MIB)
+
+    def test_program_whose_main_thread_has_ended(self):
+        summary, rows = self.profile(MISBEHAVE, "threads", 50)
+        self.assertEqual(summary["exit_code"], 5)
+        self.assertGreater(int(rows[-1]["timestamp_ns"]), 40e6)
+        self.assertTrue(all(int(row["rss_bytes"]) > 0 for row in rows))
+
+    def test_bad_output_path_fails_before_the_program_runs(self):
+        result = run("-o", "missing/t.csv", "--", "touch", "ran")
+        self.assertEqual(result.returncode, 125)
+        self.assertFalse(os.path.exists("ran"))
+
+    def test_no_monitor_only_runs_the_program(self):
+        self.assertEqual(run("--no-monitor", MISBEHAVE, "exit", 3).returncode, 3)
+        self.assertEqual(os.listdir("."), [])
 
 
 class CleaningUp(TempDirTest):
