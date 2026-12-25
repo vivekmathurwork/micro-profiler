@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_EXTENSIONS OFF)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -22,13 +23,19 @@ find_package(Threads REQUIRED)
 
 add_library(coreprobe_core STATIC
   src/cpu.cpp
+  src/telemetry.cpp
 )
 target_include_directories(coreprobe_core PUBLIC src include)
+
+find_library(RT_LIBRARY rt)  # shm_open lives here before glibc 2.34
+if(RT_LIBRARY)
+  target_link_libraries(coreprobe_core PUBLIC ${RT_LIBRARY})
+endif()
 
 add_executable(coreprobe src/main.cpp src/cli.cpp)
 target_link_libraries(coreprobe PRIVATE coreprobe_core)
 
 enable_testing()
-add_executable(unit_tests tests/unit_tests.cpp)
+add_executable(unit_tests tests/unit_tests.cpp tests/header_c.c)
 target_link_libraries(unit_tests PRIVATE coreprobe_core Threads::Threads)
 add_test(NAME unit COMMAND unit_tests)

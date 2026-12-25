@@ -1,12 +1,18 @@
 // Unit tests. A small check macro keeps the project free of dependencies.
 #include <sched.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <thread>
 #include <vector>
 
 #include "cpu.h"
+#include "telemetry.h"
+
+extern "C" void publish_from_c(uint32_t phase, int64_t value);
 
 using namespace coreprobe;
 
@@ -88,7 +94,73 @@ static void test_pinning() {
     CHECK(throws([] { pin_to_cpu(1000); }));
 }
 
+static std::int64_t value_for(std::uint32_t phase) {
+    return static_cast<std::int64_t>(phase) * 0x100000001LL;
+}
+
+// A pinned child publishes matching pairs as fast as it can while the parent
+// reads. One mismatched pair would mean a torn read.
+static void test_telemetry_stress() {
+    constexpr std::uint32_t kUpdates = 20'000'000;
+    const CpuPair cpus = choose_cpus(read_topology(), {}, {});
+    SharedTelemetry telemetry;
+    setenv(COREPROBE_FD_ENV, std::to_string(telemetry.fd()).c_str(), 1);
+
+    const pid_t child = fork();
+    if (child == 0) {
+        pin_to_cpu(cpus.executor);
+        for (std::uint32_t i = 1; i <= kUpdates; ++i) coreprobe_update(i, value_for(i));
+        coreprobe_done();
+        _exit(coreprobe_attached() ? 0 : 1);
+    }
+
+    long reads = 0, torn = 0, backwards = 0, busy = 0;
+    std::thread([&] {
+        pin_to_cpu(cpus.monitor);
+        Snapshot now;
+        std::uint32_t last_phase = 0;
+        while (now.status != COREPROBE_DONE && waitpid(child, nullptr, WNOHANG) == 0) {
+            for (int i = 0; i < 1000; ++i) {
+                if (!read_snapshot(telemetry.data(), now)) {
+                    ++busy;
+                    continue;
+                }
+                ++reads;
+                torn += now.value != value_for(now.phase);
+                backwards += now.phase < last_phase;
+                last_phase = now.phase;
+            }
+        }
+    }).join();
+    waitpid(child, nullptr, 0);
+
+    Snapshot last;
+    CHECK(read_snapshot(telemetry.data(), last));
+    CHECK(reads > 1000);
+    CHECK(torn == 0);
+    CHECK(backwards == 0);
+    CHECK(last.phase == kUpdates && last.status == COREPROBE_DONE);
+    CHECK(last.updates() == kUpdates + 1ULL);  // nothing lost, plus the final DONE
+    std::printf("telemetry stress: %u updates, %ld reads, %ld torn, %ld busy\n", kUpdates, reads,
+                torn, busy);
+}
+
+static void test_telemetry_basics() {
+    unsetenv(COREPROBE_FD_ENV);
+    CHECK(!coreprobe_attached());  // not under the profiler: harmless dummy
+    publish_from_c(7, -9);         // C and C++ files must share one struct
+    CHECK(coreprobe_private_dummy.phase == 7 && coreprobe_private_dummy.value == -9);
+
+    SharedTelemetry telemetry;
+    telemetry.data().sequence = 5;  // as left by a program killed mid-update
+    Snapshot untouched;
+    untouched.phase = 42;
+    CHECK(!read_snapshot(telemetry.data(), untouched) && untouched.phase == 42);
+}
+
 int main() {
+    test_telemetry_stress();  // first: it must attach before anything else does
+    test_telemetry_basics();
     test_cpu_list();
     test_cpu_choice();
     test_pinning();
