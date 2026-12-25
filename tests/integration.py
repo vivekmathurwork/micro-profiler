@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+import xml.etree.ElementTree
 
 BUILD = os.path.abspath(sys.argv.pop(1)) if len(sys.argv) > 1 else os.path.abspath("build")
 COREPROBE = os.path.join(BUILD, "coreprobe")
@@ -164,6 +165,14 @@ class Sampling(TempDirTest):
         self.assertEqual(len(paused), 1)  # one marker, then silence
         gap = int(rows[paused[0] + 1]["timestamp_ns"]) - int(rows[paused[0]]["timestamp_ns"])
         self.assertGreater(gap, 19e6)
+
+    def test_plot_tool(self):
+        self.profile(PHASES)
+        tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "plot.py")
+        subprocess.run([sys.executable, tool, "t.csv", "--names", "2=<sort>"], check=True,
+                       capture_output=True)
+        labels = {node.text for node in xml.etree.ElementTree.parse("t.svg").iter()}
+        self.assertTrue({"<sort>", "CPU use (% of one core)"} <= labels)
 
     def test_interval_is_respected(self):
         summary, _ = self.profile(MISBEHAVE, "burn", 100, options=["-i", 100])

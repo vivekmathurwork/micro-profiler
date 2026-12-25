@@ -1,0 +1,25 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: gcc, flags: "" }
+          - { name: clang, flags: "-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++" }
+          - { name: sanitizers, flags: "-DCOREPROBE_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug" }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: cmake -S . -B build ${{ matrix.flags }}
+      - run: cmake --build build -j
+      # Timing tests can fail when the shared runner is busy, so each gets a second try.
+      - run: ctest --test-dir build --output-on-failure --repeat until-pass:2
