@@ -1,0 +1,34 @@
+cmake_minimum_required(VERSION 3.16)
+project(coreprobe VERSION 1.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_STANDARD 11)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+option(COREPROBE_SANITIZE "Build with address and undefined-behaviour sanitizers" OFF)
+
+add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wconversion)
+if(COREPROBE_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
+find_package(Threads REQUIRED)
+
+add_library(coreprobe_core STATIC
+  src/cpu.cpp
+)
+target_include_directories(coreprobe_core PUBLIC src include)
+
+add_executable(coreprobe src/main.cpp src/cli.cpp)
+target_link_libraries(coreprobe PRIVATE coreprobe_core)
+
+enable_testing()
+add_executable(unit_tests tests/unit_tests.cpp)
+target_link_libraries(unit_tests PRIVATE coreprobe_core Threads::Threads)
+add_test(NAME unit COMMAND unit_tests)
