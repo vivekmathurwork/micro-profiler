@@ -53,6 +53,9 @@ if(COREPROBE_SANITIZE)
   target_link_options(misbehave PRIVATE -fno-sanitize=all)
 endif()
 
+add_executable(workload bench/workload.cpp)
+target_include_directories(workload PRIVATE include)
+
 add_executable(phases examples/phases.cpp)
 target_include_directories(phases PRIVATE include)
 
