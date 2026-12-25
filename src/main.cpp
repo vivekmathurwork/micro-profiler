@@ -3,6 +3,8 @@
 
 #include "cli.h"
 #include "cpu.h"
+#include "target.h"
+#include "telemetry.h"
 
 namespace {
 
@@ -21,6 +23,18 @@ void show_cpus(const std::vector<coreprobe::CpuInfo>& cpus, const coreprobe::Cpu
     if (!pair.isolated) std::printf("\nThe chosen CPUs are not isolated from other tasks.\n");
 }
 
+int run(const coreprobe::Options& options, const coreprobe::CpuPair& cpus) {
+    coreprobe::SharedTelemetry telemetry;
+    coreprobe::Target target(options.command, cpus.executor, telemetry.fd());
+    coreprobe::pin_to_cpu(cpus.monitor);
+
+    telemetry.data().status = COREPROBE_RUNNING;
+    target.start();
+    while (!target.wait()) {
+    }
+    return target.reap().shell_code();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -32,8 +46,14 @@ int main(int argc, char** argv) {
         }
         const auto cpus = coreprobe::read_topology();
         const auto pair = coreprobe::choose_cpus(cpus, options.executor_cpu, options.monitor_cpu);
-        show_cpus(cpus, pair);
-        return 0;
+        if (options.show_cpus) {
+            show_cpus(cpus, pair);
+            return 0;
+        }
+        return run(options, pair);
+    } catch (const coreprobe::LaunchError& error) {
+        std::fprintf(stderr, "coreprobe: %s\n", error.what());
+        return error.exit_code;
     } catch (const coreprobe::UsageError& error) {
         std::fprintf(stderr, "coreprobe: %s\n\n%s", error.what(), coreprobe::usage_text());
     } catch (const std::exception& error) {

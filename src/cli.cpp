@@ -24,7 +24,9 @@ long parse_number(const char* option, const char* text, long min, long max) {
 }  // namespace
 
 const char* usage_text() {
-    return "Usage: coreprobe [options]\n"
+    return "Usage: coreprobe [options] [--] program [arguments]\n"
+           "\n"
+           "Runs a program on one CPU core and observes it from another.\n"
            "\n"
            "Core placement\n"
            "  --exec-cpu N       CPU for the program (default: chosen for you)\n"
@@ -67,6 +69,10 @@ Options parse_options(int argc, char** argv) {
             default:
                 throw UsageError("unknown option " + std::string(argv[optind - 1]));
         }
+    }
+    options.command.assign(argv + optind, argv + argc);
+    if (options.command.empty() && !options.show_cpus) {
+        throw UsageError("no program given");
     }
     return options;
 }
