@@ -20,7 +20,6 @@ struct LaunchError : std::runtime_error {
 struct ExitInfo {
     int exit_code = 0;    // valid when signal is 0
     int signal = 0;       // the signal that ended the program, or 0
-    std::uint64_t cpu_ns = 0;
     std::uint64_t peak_rss_bytes = 0;  // tracked by the kernel, not by sampling
     long voluntary_switches = 0;       // the program blocked or slept
     long involuntary_switches = 0;     // something else took its core
@@ -46,8 +45,9 @@ public:
     // Throws LaunchError if it could not be executed.
     void start();
 
-    // CPU time used by all threads since start(), in nanoseconds.
-    std::uint64_t cpu_ns() const;
+    // The process CPU clock: all threads, including the work before start(). It
+    // moves in steps while the program is running; see cpu_time.h.
+    std::uint64_t cpu_clock_ns() const;
 
     // True once the program has ended. Never blocks.
     bool has_exited() const;
@@ -68,7 +68,6 @@ private:
     int gate_fd_ = -1;
     int exec_error_fd_ = -1;
     clockid_t cpu_clock_ = 0;
-    std::uint64_t cpu_start_ns_ = 0;
     bool owns_terminal_ = false;
     std::string name_;
 };

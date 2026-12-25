@@ -8,12 +8,10 @@ without the program noticing.
 ### CPU time comes from the process CPU clock, not `/proc/<pid>/stat`
 The original plan read CPU ticks from `/proc/<pid>/stat`. Those usually advance
 in steps of 10 ms, so thousands of samples in a row would show the same number.
-`clock_gettime` on the process's own CPU clock returns nanoseconds and adds up all
-threads. The CSV column is therefore `cpu_ns` instead of `cpu_ticks`.
+The process CPU clock is counted in nanoseconds and adds up all threads. The CSV
+column is therefore `cpu_ns` instead of `cpu_ticks`.
 
-The cost: to be exact, the kernel briefly takes the run-queue lock of the core on
-which the program is running. This is one of the ways in which observation is not
-completely free, and it is included in the overhead measured in stage 6.
+This alone turned out not to be enough. See [stage 6](06-cpu-time.md).
 
 ### Memory comes from `/proc/<pid>/statm` through an open descriptor
 As planned: one `pread` at offset 0 per sample. The kernel updates its page

@@ -144,6 +144,16 @@ class Sampling(TempDirTest):
         self.assertGreater(idle["wall_ns"], 200e6)
         self.assertLess(idle["cpu_ns"], 20e6)
 
+    def test_cpu_time_is_finer_than_the_scheduler_tick(self):
+        # Ticks are 1 to 10 ms apart, so raw kernel readings could not separate
+        # these 1 ms phases.
+        summary, rows = self.profile(MISBEHAVE, "alternate", 50)
+        busy, asleep = summary["phases"][1:3]
+        self.assertGreater(busy["cpu_ns"], 0.8 * busy["time_ns"])
+        self.assertLess(asleep["cpu_ns"], 0.2 * asleep["time_ns"])
+        changes = sum(a["cpu_ns"] != b["cpu_ns"] for a, b in zip(rows, rows[1:]))
+        self.assertGreater(changes, len(rows) / 4)
+
     def test_phases_values_and_pause(self):
         summary, rows = self.profile(PHASES)
         self.assertEqual([phase["phase"] for phase in summary["phases"]], [0, 1, 2, 3])

@@ -53,6 +53,7 @@ struct RunReport {
     CpuPair cpus;
     ExitInfo exit;
     MonitorResult monitor;
+    std::uint64_t cpu_ns = 0;
     std::uint64_t samples = 0;
     IntervalStats intervals;
     std::map<std::uint32_t, PhaseStats> phases;

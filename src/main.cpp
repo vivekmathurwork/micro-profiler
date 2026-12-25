@@ -5,6 +5,7 @@
 
 #include "cli.h"
 #include "cpu.h"
+#include "cpu_time.h"
 #include "monitor.h"
 #include "report.h"
 #include "target.h"
@@ -72,6 +73,7 @@ int run(const coreprobe::Options& options, const coreprobe::CpuPair& cpus) {
     if (options.no_monitor) return run_unmonitored(target);
 
     coreprobe::SampleBuffer samples(options.max_samples);
+    coreprobe::CpuUpdateBuffer cpu_updates(1'000'000);
     coreprobe::MonitorOptions monitor_options;
     monitor_options.interval_ns = options.interval_ns;
     monitor_options.timeout_ns = options.timeout_ns;
@@ -79,12 +81,14 @@ int run(const coreprobe::Options& options, const coreprobe::CpuPair& cpus) {
     monitor_options.interrupt = &g_interrupt;
 
     coreprobe::RunReport report;
-    report.monitor = coreprobe::monitor(target, telemetry.data(), samples, monitor_options);
+    report.monitor = 
+        coreprobe::monitor(target, telemetry.data(), samples, cpu_updates, monitor_options);
     report.exit = target.reap();
 
     // Everything slow happens after the program has finished.
     report.command = options.command;
     report.cpus = cpus;
+    report.cpu_ns = coreprobe::rebuild_cpu_time(samples, cpu_updates);
     report.samples = samples.size();
     report.intervals = coreprobe::interval_stats(samples);
     report.phases = coreprobe::phase_stats(samples);

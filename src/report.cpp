@@ -170,8 +170,8 @@ void print_summary(std::FILE* out, const RunReport& r) {
                  r.cpus.monitor, r.cpus.isolated ? " (isolated)" : "",
                  r.cpus.shares_core ? " (WARNING: hyper-threads of one core)" : "");
     std::fprintf(out, "Wall time       %.3f ms\n", run);
-    std::fprintf(out, "CPU time        %.3f ms (%.1f%% of one core)\n", ms(r.exit.cpu_ns),
-                 run > 0 ? 100.0 * ms(r.exit.cpu_ns) / run : 0.0);
+    std::fprintf(out, "CPU time        %.3f ms (%.1f%% of one core)\n", ms(r.cpu_ns),
+                 run > 0 ? 100.0 * ms(r.cpu_ns) / run : 0.0);
     std::fprintf(out, "Peak memory     %.2f MiB sampled, %.2f MiB according to the kernel\n",
                  mib(r.monitor.peak_rss_bytes), mib(r.exit.peak_rss_bytes));
     std::fprintf(out, "Samples         %llu, gap: median %.2f us, p99 %.2f us, max %.2f us\n",
@@ -218,7 +218,7 @@ std::string summary_json(const RunReport& r) {
     field("exit_code", r.exit.exit_code);
     field("signal", r.exit.signal);
     field("wall_ns", r.monitor.run_ns);
-    field("cpu_ns", r.exit.cpu_ns);
+    field("cpu_ns", r.cpu_ns);
     field("peak_rss_sampled_bytes", r.monitor.peak_rss_bytes);
     field("peak_rss_kernel_bytes", r.exit.peak_rss_bytes);
     field("samples", r.samples);

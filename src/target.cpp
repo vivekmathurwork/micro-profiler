@@ -140,7 +140,6 @@ void Target::start() {
     do {
         got = read(exec_error_fd_, &error, sizeof error);
     } while (got < 0 && (errno == EAGAIN || errno == EINTR));
-    cpu_start_ns_ = read_clock(cpu_clock_);
 
     if (got > 0) {
         throw LaunchError("cannot run '" + name_ + "': " + std::strerror(error),
@@ -148,10 +147,7 @@ void Target::start() {
     }
 }
 
-std::uint64_t Target::cpu_ns() const {
-    const std::uint64_t now = read_clock(cpu_clock_);
-    return now > cpu_start_ns_ ? now - cpu_start_ns_ : 0;
-}
+std::uint64_t Target::cpu_clock_ns() const { return read_clock(cpu_clock_); }
 
 bool Target::exited(int extra_flags) const {
     // WNOWAIT leaves the zombie in place, so the pid cannot be reused and the
@@ -172,7 +168,6 @@ void Target::kill_group() const {
 
 ExitInfo Target::reap() {
     ExitInfo info;
-    info.cpu_ns = cpu_ns();
     kill(-pid_, SIGKILL);  // background processes the program left behind
 
     int status = 0;

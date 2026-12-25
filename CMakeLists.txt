@@ -23,6 +23,7 @@ find_package(Threads REQUIRED)
 
 add_library(coreprobe_core STATIC
   src/cpu.cpp
+  src/cpu_time.cpp
   src/monitor.cpp
   src/report.cpp
   src/target.cpp

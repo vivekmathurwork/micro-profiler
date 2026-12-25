@@ -9,43 +9,10 @@
 #include <string>
 
 #include "coreprobe.h"
+#include "samples.h"
 #include "target.h"
 
 namespace coreprobe {
-
-struct Sample {
-    std::uint64_t time_ns;  // since the program started
-    std::uint64_t rss_bytes;
-    std::uint64_t cpu_ns;   // CPU time used so far, all threads
-    std::int64_t value;
-    std::uint32_t phase;
-    std::uint32_t status;
-};
-static_assert(sizeof(Sample) == 40, "Sample should have no padding");
-
-// A fixed-size array whose memory is mapped and touched up front, so storing a
-// sample never allocates or takes a page fault.
-class SampleBuffer {
-public:
-    explicit SampleBuffer(std::size_t capacity);
-    ~SampleBuffer();
-    SampleBuffer(const SampleBuffer&) = delete;
-    SampleBuffer& operator=(const SampleBuffer&) = delete;
-
-    // Returns false when the buffer is full.
-    bool push(const Sample& sample) {
-        if (size_ == capacity_) return false;
-        data_[size_++] = sample;
-        return true;
-    }
-    std::size_t size() const { return size_; }
-    const Sample& operator[](std::size_t i) const { return data_[i]; }
-
-private:
-    Sample* data_ = nullptr;
-    std::size_t capacity_ = 0;
-    std::size_t size_ = 0;
-};
 
 // Returns the second field of /proc/<pid>/statm, resident pages. Returns 0 if
 // the text is malformed.
@@ -96,7 +63,8 @@ struct MonitorResult {
 };
 
 // Starts the target, samples it until it exits, and kills it if it breaks a limit.
+// The CPU time in `samples` is raw until rebuild_cpu_time() has processed it.
 MonitorResult monitor(Target& target, coreprobe_shared& shared, SampleBuffer& samples,
-                      const MonitorOptions& options);
+                      CpuUpdateBuffer& cpu_updates, const MonitorOptions& options);
 
 }  // namespace coreprobe

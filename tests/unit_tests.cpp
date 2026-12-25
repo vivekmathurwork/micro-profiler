@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "cpu.h"
+#include "cpu_time.h"
 #include "monitor.h"
 #include "report.h"
 #include "telemetry.h"
@@ -194,6 +195,24 @@ static void test_trace_statistics() {
     CHECK(interval_stats(SampleBuffer(1)).max_ns == 0);
 }
 
+static void test_cpu_time_rebuild() {
+    // The program runs until 400, sleeps until 700, then runs until 1000. The
+    // kernel reports at 400 (it left the core), 900 (a tick) and 1000 (exit).
+    // 50 ns had been used before the start, of which only 20 were reported.
+    CpuUpdateBuffer updates(4);
+    updates.push({0, 20});
+    updates.push({400, 450});
+    updates.push({900, 650});
+    updates.push({1000, 750});
+
+    SampleBuffer samples(6);
+    const std::uint64_t expected[][2] = {{0, 0},     {100, 100}, {400, 400},
+                                         {600, 400}, {800, 500}, {1000, 700}};
+    for (const auto& [time, cpu] : expected) samples.push({time, 1, 0, 0, 0, COREPROBE_RUNNING});
+    CHECK(rebuild_cpu_time(samples, updates) == 700);
+    for (std::size_t i = 0; i < samples.size(); ++i) CHECK(samples[i].cpu_ns == expected[i][1]);
+}
+
 int main() {
     test_telemetry_stress();  // first: it must attach before anything else does
     test_telemetry_basics();
@@ -202,6 +221,7 @@ int main() {
     test_pinning();
     test_statm_parser();
     test_trace_statistics();
+    test_cpu_time_rebuild();
     if (failures == 0) std::printf("all unit tests passed\n");
     return failures == 0 ? 0 : 1;
 }

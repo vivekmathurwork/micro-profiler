@@ -44,6 +44,7 @@ int usage() {
                  "  alloc MB        hold MB megabytes for 50 ms, then free them\n"
                  "  burn MS         use the CPU for MS milliseconds\n"
                  "  sleep MS        do nothing for MS milliseconds\n"
+                 "  alternate N     N times: 1 ms busy (phase 1), 1 ms asleep (phase 2)\n"
                  "  threads MS      end the main thread, keep a second one busy\n"
                  "  orphan          leave a background process behind\n"
                  "  cpu             print the CPU this runs on\n");
@@ -94,6 +95,15 @@ int main(int argc, char** argv) {
     }
     if (mode == "sleep") {
         std::this_thread::sleep_for(std::chrono::milliseconds(number));
+        return 0;
+    }
+    if (mode == "alternate") {
+        for (int i = 0; i < number; ++i) {
+            coreprobe_phase(1);
+            burn(std::chrono::milliseconds(1));
+            coreprobe_phase(2);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         return 0;
     }
     if (mode == "threads") {

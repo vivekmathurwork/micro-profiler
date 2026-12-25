@@ -2,7 +2,6 @@
 
 #include <dirent.h>
 #include <fcntl.h>
-#include <sys/mman.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -43,23 +42,6 @@ StopReason check_limits(const MonitorOptions& options, std::uint64_t elapsed_ns,
 }
 
 }  // namespace
-
-SampleBuffer::SampleBuffer(std::size_t capacity) : capacity_(capacity) {
-    const std::size_t bytes = capacity * sizeof(Sample);
-    void* memory =
-        mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (memory == MAP_FAILED) {
-        throw std::system_error(errno, std::generic_category(), "cannot allocate the buffer");
-    }
-    data_ = static_cast<Sample*>(memory);
-
-    // Touch every page now. Huge pages make this much faster where available.
-    madvise(memory, bytes, MADV_HUGEPAGE);
-    volatile char* bytes_view = static_cast<char*>(memory);
-    for (std::size_t offset = 0; offset < bytes; offset += 4096) bytes_view[offset] = 0;
-}
-
-SampleBuffer::~SampleBuffer() { munmap(data_, capacity_ * sizeof(Sample)); }
 
 std::uint64_t parse_resident_pages(const char* text, std::size_t length) {
     std::size_t i = 0;
@@ -118,7 +100,7 @@ std::uint64_t MemoryReader::switch_to_live_thread() {
 }
 
 MonitorResult monitor(Target& target, coreprobe_shared& shared, SampleBuffer& samples,
-                      const MonitorOptions& options) {
+                      CpuUpdateBuffer& cpu_updates, const MonitorOptions& options) {
     MonitorResult result;
     MemoryReader memory(target.pid());
     const long interruptions_before = involuntary_switches();
@@ -126,6 +108,15 @@ MonitorResult monitor(Target& target, coreprobe_shared& shared, SampleBuffer& sa
     __atomic_store_n(&shared.status, COREPROBE_RUNNING, __ATOMIC_RELEASE);
     target.start();
     const std::uint64_t start = now_ns();
+
+    std::uint64_t cpu = target.cpu_clock_ns();
+    cpu_updates.push({0, cpu});
+    const auto record_cpu = [&](std::uint64_t time_ns, std::uint64_t reading) {
+        cpu = reading;
+        if (!cpu_updates.push({time_ns, reading})) {
+            cpu_updates[cpu_updates.size() - 1] = {time_ns, reading};  // keeps the total right
+        }
+    };
 
     Snapshot state;
     std::uint64_t next = start;
@@ -143,6 +134,9 @@ MonitorResult monitor(Target& target, coreprobe_shared& shared, SampleBuffer& sa
 
         const std::uint64_t rss = memory.resident_bytes();
 
+        const std::uint64_t cpu_reading = target.cpu_clock_ns();
+        if (cpu_reading > cpu) record_cpu(now - start, cpu_reading);
+
         // The limits come first and do not depend on what the program publishes,
         // so a program cannot avoid them by reporting PAUSED or DONE.
         if (stopped_at == 0) {
@@ -158,6 +152,7 @@ MonitorResult monitor(Target& target, coreprobe_shared& shared, SampleBuffer& sa
             if (gone_at == 0) gone_at = now;
             if (target.has_exited()) {
                 result.run_ns = now_ns() - start;
+                record_cpu(result.run_ns, target.cpu_clock_ns());
                 break;
             }
         } else {
@@ -169,7 +164,7 @@ MonitorResult monitor(Target& target, coreprobe_shared& shared, SampleBuffer& sa
                 state.status == COREPROBE_RUNNING || state.status != recorded_status;
             if (record) {
                 recorded_status = state.status;
-                const Sample sample{now - start, rss,         target.cpu_ns(),
+                const Sample sample{now - start, rss,         cpu,
                                     state.value, state.phase, state.status};
                 if (!samples.push(sample)) ++result.dropped;
             }
