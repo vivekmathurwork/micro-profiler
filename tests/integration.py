@@ -139,7 +139,7 @@ class Sampling(TempDirTest):
         # can be lower on a loaded machine, but never higher than the wall time.
         busy, _ = self.profile(MISBEHAVE, "burn", 200)
         self.assertGreater(busy["cpu_ns"], 100e6)
-        self.assertLess(busy["cpu_ns"], busy["wall_ns"] * 1.02)
+        self.assertLess(busy["cpu_ns"], busy["wall_ns"] * 1.005)
         idle, _ = self.profile(MISBEHAVE, "sleep", 200)
         self.assertGreater(idle["wall_ns"], 200e6)
         self.assertLess(idle["cpu_ns"], 20e6)
@@ -179,6 +179,65 @@ class Sampling(TempDirTest):
     def test_no_monitor_only_runs_the_program(self):
         self.assertEqual(run("--no-monitor", MISBEHAVE, "exit", 3).returncode, 3)
         self.assertEqual(os.listdir("."), [])
+
+
+class Watchdog(TempDirTest):
+    def stop(self, *args):
+        started = time.monotonic()
+        result = run("-q", "--no-trace", "--json", "s.json", *args)
+        self.assertEqual(result.returncode, 124, result.stderr)
+        with open("s.json") as file:
+            return json.load(file), time.monotonic() - started
+
+    def test_hanging_programs_are_stopped(self):
+        # Neither pausing nor claiming to be done may switch the watchdog off.
+        for mode in ("hang", "hang-paused", "hang-after-done"):
+            with self.subTest(mode):
+                summary, seconds = self.stop("--timeout-ms", 100, "--", MISBEHAVE, mode)
+                self.assertEqual(summary["stopped_by"], "timeout")
+                self.assertGreater(summary["wall_ns"], 100e6)
+                self.assertLess(seconds, 5)
+
+    def test_sleeping_and_stopped_programs_are_stopped(self):
+        self.stop("--timeout-ms", 100, "--", "sleep", 60)
+        self.stop("--timeout-ms", 100, "--", "sh", "-c", "kill -STOP $$")
+
+    def test_memory_limit(self):
+        summary, _ = self.stop("--max-rss-mb", 50, "--", MISBEHAVE, "leak")
+        self.assertEqual(summary["stopped_by"], "memory")
+        self.assertGreater(summary["rss_at_stop_bytes"], 50 * MIB)
+        # Generous, because a shared machine can pause the monitor at any time.
+        self.assertLess(summary["peak_rss_kernel_bytes"], 200 * MIB)
+
+    def test_children_are_stopped_too(self):
+        result = run("-q", "--no-trace", "--timeout-ms", 200, "--", "sh", "-c",
+                     "sleep 60 & echo $!; wait")
+        self.assertEqual(result.returncode, 124)
+        self.assertTrue(wait_until(lambda: not is_running(int(result.stdout))))
+
+    def test_programs_within_the_limits_are_left_alone(self):
+        result = run("-q", "--timeout-ms", 5000, "--max-rss-mb", 500, "--", MISBEHAVE, "exit", 4)
+        self.assertEqual(result.returncode, 4)
+
+    def test_limits_need_the_monitor(self):
+        self.assertEqual(run("--no-monitor", "--timeout-ms", 5, "true").returncode, 125)
+
+    def test_interrupting_the_profiler_keeps_the_trace(self):
+        for number in (signal.SIGINT, signal.SIGTERM):
+            for options in ([], ["--no-monitor"]):
+                with self.subTest(number=number, options=options):
+                    with subprocess.Popen(
+                            [COREPROBE, "-q", "-o", "t.csv", *options, "--",
+                             "sh", "-c", f"echo $$; exec {MISBEHAVE} hang"],
+                            stdout=subprocess.PIPE, text=True) as profiler:
+                        program = int(profiler.stdout.readline())
+                        time.sleep(0.05)
+                        profiler.send_signal(number)
+                        self.assertEqual(profiler.wait(10), 128 + number)
+                    self.assertFalse(is_running(program))
+                    if not options:
+                        with open("t.csv") as file:
+                            self.assertGreater(len(file.readlines()), 100)
 
 
 class CleaningUp(TempDirTest):

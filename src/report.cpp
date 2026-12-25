@@ -153,6 +153,18 @@ void print_summary(std::FILE* out, const RunReport& r) {
         std::fprintf(out, "exited with code %d ---\n", r.exit.exit_code);
     }
 
+    const char* reason = nullptr;
+    switch (r.monitor.stop_reason) {
+        case StopReason::kNone: break;
+        case StopReason::kTimeout: reason = "time limit reached"; break;
+        case StopReason::kMemory: reason = "memory limit exceeded"; break;
+        case StopReason::kInterrupted: reason = "coreprobe was interrupted"; break;
+    }
+    if (reason != nullptr) {
+        std::fprintf(out, "KILLED          %s at %.2f MiB; gone %.1f us after detection\n", reason,
+                     mib(r.monitor.rss_at_stop_bytes), us(r.monitor.stop_latency_ns));
+    }
+
     const double run = ms(r.monitor.run_ns);
     std::fprintf(out, "CPUs            program on %d, monitor on %d%s%s\n", r.cpus.executor,
                  r.cpus.monitor, r.cpus.isolated ? " (isolated)" : "",
@@ -222,6 +234,15 @@ std::string summary_json(const RunReport& r) {
     field("program_minor_faults", r.exit.minor_faults);
     field("program_major_faults", r.exit.major_faults);
     field("monitor_involuntary_switches", r.monitor.interruptions);
+    field("stop_latency_ns", r.monitor.stop_latency_ns);
+    field("rss_at_stop_bytes", r.monitor.rss_at_stop_bytes);
+    out += ",\n  \"stopped_by\": ";
+    switch (r.monitor.stop_reason) {
+        case StopReason::kNone: out += "null"; break;
+        case StopReason::kTimeout: out += "\"timeout\""; break;
+        case StopReason::kMemory: out += "\"memory\""; break;
+        case StopReason::kInterrupted: out += "\"interrupt\""; break;
+    }
     out += ",\n  \"phases\": [";
     bool first = true;
     for (const auto& [id, phase] : r.phases) {

@@ -32,6 +32,16 @@ long involuntary_switches() {
     return usage.ru_nivcsw;
 }
 
+StopReason check_limits(const MonitorOptions& options, std::uint64_t elapsed_ns,
+                        std::uint64_t rss_bytes) {
+    if (options.interrupt != nullptr && *options.interrupt != 0) return StopReason::kInterrupted;
+    if (options.max_rss_bytes != 0 && rss_bytes > options.max_rss_bytes) {
+        return StopReason::kMemory;
+    }
+    if (options.timeout_ns != 0 && elapsed_ns >= options.timeout_ns) return StopReason::kTimeout;
+    return StopReason::kNone;
+}
+
 }  // namespace
 
 SampleBuffer::SampleBuffer(std::size_t capacity) : capacity_(capacity) {
@@ -119,7 +129,8 @@ MonitorResult monitor(Target& target, coreprobe_shared& shared, SampleBuffer& sa
 
     Snapshot state;
     std::uint64_t next = start;
-    std::uint64_t gone_at = 0;  // when the program's memory disappeared, or 0
+    std::uint64_t stopped_at = 0;  // when the watchdog fired, or 0
+    std::uint64_t gone_at = 0;     // when the program's memory disappeared, or 0
     std::uint32_t recorded_status = COREPROBE_INIT;
 
     for (;;) {
@@ -131,9 +142,24 @@ MonitorResult monitor(Target& target, coreprobe_shared& shared, SampleBuffer& sa
         result.updates_seen += state.sequence != last_sequence;
 
         const std::uint64_t rss = memory.resident_bytes();
+
+        // The limits come first and do not depend on what the program publishes,
+        // so a program cannot avoid them by reporting PAUSED or DONE.
+        if (stopped_at == 0) {
+            result.stop_reason = check_limits(options, now - start, rss);
+            if (result.stop_reason != StopReason::kNone) {
+                target.kill_group();
+                stopped_at = now;
+                result.rss_at_stop_bytes = rss;
+            }
+        }
+
         if (rss == 0) {
             if (gone_at == 0) gone_at = now;
-            if (target.has_exited()) break;
+            if (target.has_exited()) {
+                result.run_ns = now_ns() - start;
+                break;
+            }
         } else {
             gone_at = 0;
             result.peak_rss_bytes = std::max(result.peak_rss_bytes, rss);
@@ -160,7 +186,7 @@ MonitorResult monitor(Target& target, coreprobe_shared& shared, SampleBuffer& sa
         }
     }
 
-    result.run_ns = gone_at - start;
+    if (stopped_at != 0 && gone_at > stopped_at) result.stop_latency_ns = gone_at - stopped_at;
     read_snapshot(shared, state);
     result.updates_published = state.updates();
     result.interruptions = involuntary_switches() - interruptions_before;

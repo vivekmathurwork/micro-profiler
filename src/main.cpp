@@ -1,3 +1,4 @@
+#include <csignal>
 #include <cstdio>
 #include <exception>
 #include <optional>
@@ -11,7 +12,23 @@
 
 namespace {
 
+constexpr int kStoppedByWatchdog = 124;
 constexpr int kProfilerFailed = 125;
+
+volatile std::sig_atomic_t g_interrupt = 0;
+
+// Ctrl-C and friends end the program under test but keep the samples. They set
+// a flag, because very little is safe to do inside a signal handler.
+void catch_signals() {
+    struct sigaction action {};
+    action.sa_handler = [](int signal) { g_interrupt = signal; };
+    for (const int signal : {SIGINT, SIGTERM, SIGHUP}) {
+        struct sigaction current {};
+        sigaction(signal, nullptr, &current);
+        // Stay immune to signals the caller ignores, as nohup does with SIGHUP.
+        if (current.sa_handler != SIG_IGN) sigaction(signal, &action, nullptr);
+    }
+}
 
 void show_cpus(const std::vector<coreprobe::CpuInfo>& cpus, const coreprobe::CpuPair& pair) {
     std::printf("cpu  socket  core  allowed  isolated  role\n");
@@ -31,8 +48,10 @@ void show_cpus(const std::vector<coreprobe::CpuInfo>& cpus, const coreprobe::Cpu
 int run_unmonitored(coreprobe::Target& target) {
     target.start();
     while (!target.wait()) {
+        if (g_interrupt != 0) target.kill_group();
     }
-    return target.reap().shell_code();
+    const coreprobe::ExitInfo exit = target.reap();
+    return g_interrupt != 0 ? 128 + g_interrupt : exit.shell_code();
 }
 
 int run(const coreprobe::Options& options, const coreprobe::CpuPair& cpus) {
@@ -44,6 +63,8 @@ int run(const coreprobe::Options& options, const coreprobe::CpuPair& cpus) {
         if (!options.json_path.empty()) json.emplace(options.json_path);
     }
 
+    catch_signals();
+
     // Fork before allocating the sample buffer. The child starts as a copy of
     // this process, and the kernel would count the buffer in its peak memory.
     coreprobe::Target target(options.command, cpus.executor, telemetry.fd());
@@ -53,6 +74,9 @@ int run(const coreprobe::Options& options, const coreprobe::CpuPair& cpus) {
     coreprobe::SampleBuffer samples(options.max_samples);
     coreprobe::MonitorOptions monitor_options;
     monitor_options.interval_ns = options.interval_ns;
+    monitor_options.timeout_ns = options.timeout_ns;
+    monitor_options.max_rss_bytes = options.max_rss_bytes;
+    monitor_options.interrupt = &g_interrupt;
 
     coreprobe::RunReport report;
     report.monitor = coreprobe::monitor(target, telemetry.data(), samples, monitor_options);
@@ -72,6 +96,16 @@ int run(const coreprobe::Options& options, const coreprobe::CpuPair& cpus) {
         }
     }
     if (json) json->write(coreprobe::summary_json(report));
+
+    switch (report.monitor.stop_reason) {
+        case coreprobe::StopReason::kInterrupted:
+            return 128 + g_interrupt;
+        case coreprobe::StopReason::kTimeout:
+        case coreprobe::StopReason::kMemory:
+            return kStoppedByWatchdog;
+        case coreprobe::StopReason::kNone:
+            break;
+    }
     return report.exit.shell_code();
 }
 

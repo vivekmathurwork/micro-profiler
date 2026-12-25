@@ -3,6 +3,7 @@
 
 #include <sys/types.h>
 
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -72,19 +73,29 @@ private:
 
 struct MonitorOptions {
     std::uint64_t interval_ns = 2000;  // 0 means as fast as possible
+    std::uint64_t timeout_ns = 0;      // 0 means no limit
+    std::uint64_t max_rss_bytes = 0;   // 0 means no limit
+    // Set to a signal number by a signal handler to end the run early.
+    const volatile std::sig_atomic_t* interrupt = nullptr;
 };
 
+enum class StopReason { kNone, kTimeout, kMemory, kInterrupted };
+
 struct MonitorResult {
-    std::uint64_t run_ns = 0;            // from start until the program's memory was gone
+    std::uint64_t run_ns = 0;            // from start until the program had fully exited
     std::uint64_t peak_rss_bytes = 0;    // highest value seen
     std::uint64_t iterations = 0;        // times round the loop
     std::uint64_t dropped = 0;           // samples lost because the buffer was full
     std::uint64_t updates_published = 0; // state changes made by the program
     std::uint64_t updates_seen = 0;      // how many of them were observed one by one
     long interruptions = 0;              // times the monitor lost its core
+
+    StopReason stop_reason = StopReason::kNone;
+    std::uint64_t rss_at_stop_bytes = 0;  // memory when the decision was made
+    std::uint64_t stop_latency_ns = 0;    // from that decision until the memory was gone
 };
 
-// Starts the target and samples it until it exits.
+// Starts the target, samples it until it exits, and kills it if it breaks a limit.
 MonitorResult monitor(Target& target, coreprobe_shared& shared, SampleBuffer& samples,
                       const MonitorOptions& options);
 

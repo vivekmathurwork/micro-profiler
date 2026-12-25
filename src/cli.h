@@ -23,6 +23,8 @@ struct Options {
     std::size_t max_samples = 4'000'000;
     std::string trace_path = "trace.csv";  // empty means no trace
     std::string json_path;                 // empty means no JSON summary
+    std::uint64_t timeout_ns = 0;          // 0 means no limit
+    std::uint64_t max_rss_bytes = 0;       // 0 means no limit
     bool quiet = false;
     bool no_monitor = false;
     std::vector<std::string> command;  // the program and its arguments

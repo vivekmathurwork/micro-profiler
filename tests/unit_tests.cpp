@@ -88,7 +88,7 @@ static void test_pinning() {
         pin_to_cpu(pair.executor);
         for (int i = 0; i < 1000; ++i) {
             if (sched_getcpu() != pair.executor) {
-                CHECK(!"left the pinned CPU");
+                CHECK(sched_getcpu() == pair.executor);
                 return;
             }
             std::this_thread::yield();

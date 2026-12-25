@@ -46,6 +46,11 @@ add_test(NAME unit COMMAND unit_tests)
 add_executable(misbehave examples/misbehave.cpp)
 target_include_directories(misbehave PRIVATE include)
 target_link_libraries(misbehave PRIVATE Threads::Threads)
+if(COREPROBE_SANITIZE)
+  # It crashes on purpose, and the sanitizer would turn that into a normal exit.
+  target_compile_options(misbehave PRIVATE -fno-sanitize=all)
+  target_link_options(misbehave PRIVATE -fno-sanitize=all)
+endif()
 
 add_executable(phases examples/phases.cpp)
 target_include_directories(phases PRIVATE include)

@@ -38,17 +38,24 @@ const char* usage_text() {
            "  --max-samples N    samples to keep, 40 bytes each (default: 4000000)\n"
            "  --no-monitor       run and pin the program, but do not sample it (baseline)\n"
            "\n"
+           "Watchdog (kills the program and its process group)\n"
+           "  --timeout-ms N     limit on wall time\n"
+           "  --max-rss-mb N     limit on resident memory, in MiB\n"
+           "\n"
            "Output\n"
            "  -o, --output FILE  trace file (default: trace.csv)\n"
            "  --no-trace         do not write a trace\n"
            "  --json FILE        also write the summary as JSON\n"
            "  -q, --quiet        do not print the summary\n"
            "\n"
-           "  -h, --help         show this text\n";
+           "  -h, --help         show this text\n"
+           "\n"
+           "Exit code: the program's own; 128+N if signal N ended it; 124 if the watchdog\n"
+           "did; 125 if coreprobe failed; 126 or 127 if the program could not be started.\n";
 }
 
 Options parse_options(int argc, char** argv) {
-    enum { kExecCpu = 256, kMonCpu, kShowCpus, kMaxSamples, kNoMonitor, kNoTrace, kJson };
+    enum { kExecCpu = 256, kMonCpu, kShowCpus, kMaxSamples, kNoMonitor, kNoTrace, kJson, kTimeout, kMaxRss };
     static const option kLong[] = {
         {"exec-cpu", required_argument, nullptr, kExecCpu},
         {"mon-cpu", required_argument, nullptr, kMonCpu},
@@ -56,6 +63,8 @@ Options parse_options(int argc, char** argv) {
         {"interval-us", required_argument, nullptr, 'i'},
         {"max-samples", required_argument, nullptr, kMaxSamples},
         {"no-monitor", no_argument, nullptr, kNoMonitor},
+        {"timeout-ms", required_argument, nullptr, kTimeout},
+        {"max-rss-mb", required_argument, nullptr, kMaxRss},
         {"output", required_argument, nullptr, 'o'},
         {"no-trace", no_argument, nullptr, kNoTrace},
         {"json", required_argument, nullptr, kJson},
@@ -91,6 +100,16 @@ Options parse_options(int argc, char** argv) {
             case kNoMonitor:
                 options.no_monitor = true;
                 break;
+            case kTimeout:
+                options.timeout_ns = static_cast<std::uint64_t>(parse_number(
+                                         "--timeout-ms", optarg, 1, 1'000'000'000)) *
+                                     1'000'000;
+                break;
+            case kMaxRss:
+                options.max_rss_bytes = static_cast<std::uint64_t>(parse_number(
+                                            "--max-rss-mb", optarg, 1, 1'000'000'000))
+                                        << 20;
+                break;
             case 'o':
                 options.trace_path = optarg;
                 break;
@@ -115,6 +134,9 @@ Options parse_options(int argc, char** argv) {
     options.command.assign(argv + optind, argv + argc);
     if (options.command.empty() && !options.show_cpus) {
         throw UsageError("no program given");
+    }
+    if (options.no_monitor && (options.timeout_ns != 0 || options.max_rss_bytes != 0)) {
+        throw UsageError("the watchdog is part of the monitor, so limits need it running");
     }
     return options;
 }
